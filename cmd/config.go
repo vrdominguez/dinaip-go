@@ -88,6 +88,7 @@ func runConfig(configPath string, in io.Reader, readPassword func() ([]byte, err
 		cfg.Zones[domain] = subdomains
 	}
 
+	// #nosec G117 -- Configuration file needs the password entry
 	data, err := yaml.Marshal(&cfg)
 	if err != nil {
 		return fmt.Errorf("cannot generate yaml for config: %s", err)
