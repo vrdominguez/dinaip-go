@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/vrdominguez/dinaip-go/compare/v0.2.2...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* Update Go, dependencies, GitHub Actions, documentation, and unit tests ([#18](https://github.com/vrdominguez/dinaip-go/issues/18)) ([1a05e30](https://github.com/vrdominguez/dinaip-go/commit/1a05e3029b8245dc2eece819d4da60787696ea48))
+
 ## [0.2.2](https://github.com/vrdominguez/dinaip-go/compare/v0.2.1...v0.2.2) (2023-06-19)
 
 
