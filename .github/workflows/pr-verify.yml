@@ -9,12 +9,25 @@ jobs:
 
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
+
+      - name: Validate YAML syntax
+        run: |
+          ruby -ryaml -e '
+            files = Dir.glob(["**/*.yml", "**/*.yaml"], File::FNM_DOTMATCH)
+                       .reject { |f| f.start_with?(".git/") || File.directory?(f) }
+                       .sort
+            abort("No YAML files found") if files.empty?
+            files.each do |file|
+              YAML.load_file(file)
+              puts "OK: #{file}"
+            end
+          '
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.20'
+          go-version-file: go.mod
 
       - name: Build
         run: go build -v ./...

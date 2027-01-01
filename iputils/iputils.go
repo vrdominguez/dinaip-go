@@ -79,13 +79,18 @@ Example usage:
 
 	// Use the IP address...
 */
+var (
+	lookupIP    = net.LookupIP
+	lookupCNAME = net.LookupCNAME
+)
+
 func FqdnToIP(domain string) (string, error) {
 	ip := net.ParseIP(domain)
 	if ip != nil {
 		return ip.String(), nil
 	}
 
-	ips, err := net.LookupIP(domain)
+	ips, err := lookupIP(domain)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +101,7 @@ func FqdnToIP(domain string) (string, error) {
 		}
 	}
 
-	cname, err := net.LookupCNAME(domain)
+	cname, err := lookupCNAME(domain)
 	if err != nil {
 		return "", err
 	}

@@ -6,72 +6,161 @@ import (
 	"testing"
 
 	log "github.com/sirupsen/logrus"
-
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+func restoreLogger(t *testing.T) {
+	t.Helper()
+	logger := log.StandardLogger()
+	prevFormatter := logger.Formatter
+	prevLevel := logger.Level
+	prevOut := logger.Out
+	prevConfig := configuration
+
+	t.Cleanup(func() {
+		logger.SetFormatter(prevFormatter)
+		logger.SetLevel(prevLevel)
+		logger.SetOutput(prevOut)
+		configuration = prevConfig
+	})
+}
+
 func TestInitializeLogger(t *testing.T) {
-	// Get the absolute path of the current file
-	absPath, _ := filepath.Abs("./" + t.Name())
+	t.Run("Reads config and writes logs to file", func(t *testing.T) {
+		restoreLogger(t)
 
-	// Calculate the parent directory
-	parentDir := filepath.Dir(filepath.Dir(absPath))
+		logPath := filepath.Join(t.TempDir(), "dinaip.log")
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		cfgContent := "username: exampleUser\npassword: examplePassword\nlogs:\n  path: " + logPath + "\n  level: DEBUG\nzones:\n  example.com:\n    - www\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0600))
 
-	configFile := filepath.Join(parentDir, "__fixtures__", "dinaIP.yaml")
+		err := initializeLogger(cfgPath)
+		require.NoError(t, err)
 
-	// Call the function being tested
-	err := initializeLogger(configFile)
+		assert.IsType(t, &log.JSONFormatter{}, log.StandardLogger().Formatter)
+		assert.Equal(t, log.DebugLevel, log.StandardLogger().Level)
 
-	// Assert that no error occurred
-	assert.NoError(t, err)
+		logOutput, ok := log.StandardLogger().Out.(*os.File)
+		require.True(t, ok)
+		t.Cleanup(func() { _ = logOutput.Close() })
+		assert.Equal(t, logPath, logOutput.Name())
+	})
 
-	// Assert logrus formatter
-	assert.IsType(t, &log.JSONFormatter{}, log.StandardLogger().Formatter)
+	t.Run("Loads project fixture config", func(t *testing.T) {
+		restoreLogger(t)
 
-	// Assert log level
-	assert.Equal(t, log.DebugLevel, log.StandardLogger().Level)
+		configFile := filepath.Join("..", "__fixtures__", "dinaIP.yaml")
+		err := initializeLogger(configFile)
+		require.NoError(t, err)
 
-	// Assert log output file
-	logOutput, ok := log.StandardLogger().Out.(*os.File)
-	assert.True(t, ok)
-	assert.Equal(t, "/tmp/test-dinaip.log", logOutput.Name())
+		assert.IsType(t, &log.JSONFormatter{}, log.StandardLogger().Formatter)
+		assert.Equal(t, log.DebugLevel, log.StandardLogger().Level)
+
+		logOutput, ok := log.StandardLogger().Out.(*os.File)
+		require.True(t, ok)
+		t.Cleanup(func() {
+			_ = logOutput.Close()
+			_ = os.Remove(logOutput.Name())
+		})
+		assert.Equal(t, "/tmp/test-dinaip.log", logOutput.Name())
+	})
+
+	t.Run("Keeps existing output when log path is STDOUT", func(t *testing.T) {
+		restoreLogger(t)
+
+		initialOut := log.StandardLogger().Out
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		cfgContent := "username: u\npassword: p\nlogs:\n  path: STDOUT\n  level: WARN\nzones: {}\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0600))
+
+		err := initializeLogger(cfgPath)
+		require.NoError(t, err)
+
+		assert.Equal(t, log.WarnLevel, log.StandardLogger().Level)
+		assert.Equal(t, initialOut, log.StandardLogger().Out)
+	})
+
+	t.Run("Fails when config file does not exist", func(t *testing.T) {
+		restoreLogger(t)
+
+		err := initializeLogger(filepath.Join(t.TempDir(), "missing.yaml"))
+		assert.Error(t, err)
+	})
+
+	t.Run("Fails when log level is invalid", func(t *testing.T) {
+		restoreLogger(t)
+
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		cfgContent := "username: u\npassword: p\nlogs:\n  path: STDOUT\n  level: NOPE\nzones: {}\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0600))
+
+		err := initializeLogger(cfgPath)
+		assert.Error(t, err)
+	})
+
+	t.Run("Fails when log file cannot be created", func(t *testing.T) {
+		restoreLogger(t)
+
+		missingDirLog := filepath.Join(t.TempDir(), "missing-dir", "dinaip.log")
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		cfgContent := "username: u\npassword: p\nlogs:\n  path: " + missingDirLog + "\n  level: INFO\nzones: {}\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0600))
+
+		err := initializeLogger(cfgPath)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot create logs file")
+	})
 }
 
 func TestConvertLogLevel(t *testing.T) {
-	// Test valid log levels
-	validLevels := map[string]log.Level{
-		"DEBUG":   log.DebugLevel,
-		"INFO":    log.InfoLevel,
-		"WARN":    log.WarnLevel,
-		"WARNING": log.WarnLevel,
-		"ERROR":   log.ErrorLevel,
-		"FATAL":   log.FatalLevel,
-		"PANIC":   log.PanicLevel,
+	tests := []struct {
+		name     string
+		input    string
+		expected log.Level
+		wantErr  bool
+	}{
+		{name: "DEBUG uppercase", input: "DEBUG", expected: log.DebugLevel},
+		{name: "debug lowercase", input: "debug", expected: log.DebugLevel},
+		{name: "INFO", input: "INFO", expected: log.InfoLevel},
+		{name: "WARN", input: "WARN", expected: log.WarnLevel},
+		{name: "WARNING mixed case", input: "Warning", expected: log.WarnLevel},
+		{name: "ERROR", input: "ERROR", expected: log.ErrorLevel},
+		{name: "FATAL", input: "FATAL", expected: log.FatalLevel},
+		{name: "PANIC", input: "PANIC", expected: log.PanicLevel},
+		{name: "invalid defaults to INFO with error", input: "INVALID", expected: log.InfoLevel, wantErr: true},
+		{name: "empty defaults to INFO with error", input: "", expected: log.InfoLevel, wantErr: true},
 	}
 
-	for levelStr, expectedLevel := range validLevels {
-		level, err := convertLogLevel(levelStr)
-		assert.NoError(t, err)
-		assert.Equal(t, expectedLevel, level)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			level, err := convertLogLevel(tc.input)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, tc.expected, level)
+		})
 	}
-
-	// Test invalid log level
-	level, err := convertLogLevel("INVALID")
-	assert.Error(t, err)
-	assert.Equal(t, log.InfoLevel, level)
 }
 
 func TestConvertToLogrusFields(t *testing.T) {
-	fields := map[string]string{
-		"key1": "value1",
-		"key2": "value2",
-	}
+	t.Run("Copies all map entries", func(t *testing.T) {
+		fields := map[string]string{
+			"key1": "value1",
+			"key2": "value2",
+		}
 
-	expectedFields := log.Fields{}
-	expectedFields["key1"] = "value1"
-	expectedFields["key2"] = "value2"
+		expectedFields := log.Fields{
+			"key1": "value1",
+			"key2": "value2",
+		}
 
-	logFields := convertToLogrusFields(fields)
+		assert.Equal(t, expectedFields, convertToLogrusFields(fields))
+	})
 
-	assert.Equal(t, expectedFields, logFields)
+	t.Run("Handles empty map", func(t *testing.T) {
+		assert.Equal(t, log.Fields{}, convertToLogrusFields(map[string]string{}))
+	})
 }
